@@ -1,0 +1,29 @@
+name: Verify prototype
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: docker compose build
+      - run: test ! -e .env && docker compose up -d --wait --wait-timeout 90
+      - run: curl -fsS http://localhost:3000/api/health | jq -e '.ok == true'
+      - run: curl -fsS http://localhost:3000/ | grep -F 'VyaparVoice AI'
+      - run: node scripts/smoke.mjs http://localhost:3000
+      - run: docker compose up -d --force-recreate --wait --wait-timeout 90
+      - run: curl -fsS http://localhost:3000/api/summary | jq -e '.count == 2 and .net == 20000'
+      - if: failure()
+        run: docker compose logs
+      - if: always()
+        run: docker compose down -v

@@ -1,0 +1,97 @@
+# VyaparVoice AI
+
+**Your voice. Your business. Your language.**
+
+Wispr Flow — Build for Bharat, Round 2 · Livelihoods and small business
+
+A bilingual voice ledger for a shopkeeper trying to record a sale while serving the next customer. A street vendor can speak the item and total, hear the entry back, change a detail and confirm it. At closing time, a spoken question retrieves the day's figures from SQLite.
+
+## Run locally on Windows
+
+Install Node.js 24.x with npm. From the repository root run:
+
+```powershell
+npm.cmd ci
+npm.cmd run dev
+```
+
+Open **http://localhost:3000**. No environment file, account, sample data or API key is required. The dev server runs Express and Vite together. Use Ctrl+C to stop. For the built application:
+
+```powershell
+npm.cmd run build
+npm.cmd start
+```
+
+## Run with Docker Compose
+
+On a machine with a running Docker engine and Compose v2:
+
+```powershell
+docker compose up --build
+```
+
+Open **http://localhost:3000**. Plain `docker compose up` also builds the service if its image is missing. After source changes use `--build`. The named volume `ledger` survives `docker compose down`, restarts and image rebuilds. Removing the volume erases the ledger.
+
+## Make a voice entry
+
+1. Select **English (India)** or **தமிழ் · Tamil**. Tap **Tap to speak** and allow microphone access. Speak one transaction with its total price.
+2. Check the transcript, preview and spoken question. A missing amount or item produces a clarification prompt. Tap the mic for each reply after playback finishes.
+3. Say “Change the amount to 600 rupees”, “Change the product to red rice”, “Change quantity to four kilograms” or “Change type to expense”. Review the new preview.
+4. Say “Yes, confirm” or “சரி” to save. Say “cancel” or “வேண்டாம்” to discard. The dashboard refreshes after a successful save. Confirm and Cancel controls provide keyboard access.
+5. Open **Text input · testing & accessibility** to type the same commands. Typed entries use the same preview and confirmation path.
+
+| Example utterance | Result |
+| --- | --- |
+| I sold 5 kilograms of rice for 500 rupees. | Rice sale, 5 kilograms, ₹500 |
+| Bought vegetables for 300 rupees. | Vegetables expense, ₹300 |
+| இன்னைக்கு 5 கிலோ அரிசி 500 ரூபாய்க்கு விற்றேன். | அரிசி sale, 5 கிலோ, ₹500 |
+| காய்கறி வாங்க 300 ரூபாய் செலவு செய்தேன். | காய்கறி expense, ₹300 |
+| rice 2 kg 240 rupees விற்றேன் | Mixed Tamil/English rice sale, ₹240 |
+| I sold five kg of rice. | Prompt for the total amount |
+
+Ask “What are today's total sales?”, “What are today's expenses?”, “How much money is remaining today?”, “Show my recent transactions” or “இன்றைய மொத்த விற்பனை எவ்வளவு?”. Spoken queries use today's Asia/Kolkata business date independently of the dashboard's selected history date. Net cash flow is recorded sales minus recorded expenses.
+
+## Dashboard and architecture
+
+A responsive React/TypeScript dashboard shows sales, expenses, net cash flow, transaction count, relative sales and expense bars, and the most recent 100 entries for the selected date. Recorded money uses integer paise. Voice status, transcript, date and selected language stay visible during review.
+
+Browser microphone → Web Speech recognition → Express intent endpoint → deterministic Tamil/English grammar → preview and speech synthesis → explicit confirmation → SQLite → dashboard and spoken answers. Groq is optional for unfamiliar wording. The backend validates its JSON, grounds descriptions in the transcript and computes amounts locally. A provider failure returns to local handling.
+
+## Browser and language support
+
+Use a microphone-enabled browser exposing `SpeechRecognition` or `webkitSpeechRecognition`; desktop Chrome is the intended demo target. Browser, provider, region, installed voices and connectivity determine Tamil/English recognition and playback. Recognition may send audio to a browser-operated service and require internet. Use localhost or HTTPS. Missing voices leave the written response visible. [Web Speech recognition and compatibility](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition)
+
+The grammar handles common English number words, hundred/thousand/lakh, basic Tamil number words, selected Tamil hundreds, Arabic digits, familiar units and mixed-language sale/expense phrases. It cannot cover every dialect or compound Tamil number. Speak one final total; if the preview differs, cancel or correct it. It supports one business, one item per entry and today's spoken queries. There is no inventory, GST, credit ledger, accounting profit calculation, sign-in or user isolation. Review expires after 15 minutes or server restart. A fresh confirmed entry is a new transaction even if its contents match a previous sale.
+
+## Environment
+
+All variables are optional. Copy `.env.example` to `.env` only to override defaults. Keep it out of Git.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| HOST | 127.0.0.1 | Local npm bind address. Container binds internally to 0.0.0.0. |
+| PORT | 3000 | npm listener or Compose host port. Container listens on 3000. |
+| DB_PATH | data/ledger.sqlite | Local SQLite file. Compose fixes this to /app/data/ledger.sqlite. |
+| GROQ_API_KEY | empty | Server-only optional provider credential. Empty selects fully key-free intent processing. |
+| GROQ_MODEL | llama-3.3-70b-versatile | Groq chat model for JSON-mode classification. |
+
+## Verification and deployment
+
+```powershell
+npm.cmd run typecheck
+npm.cmd test
+npm.cmd run build
+docker compose config --quiet
+```
+
+Deploy the Compose project to a host with persistent storage. The application publishes to loopback by default. For remote demos, use an authenticated HTTPS reverse proxy in front of port 3000 and a dedicated demo ledger. Keep a backup of the volume using SQLite backup tools or stop the service before copying database files. Static-only hosting cannot run this backend.
+
+GitHub Actions installs the locked dependencies, type-checks, tests, builds, starts Compose with no .env, probes the app and health endpoint, and removes its temporary stack. Review the run after pushing.
+
+- [Architecture and API](docs/ARCHITECTURE.md)
+- [Local results and microphone checklist](docs/VERIFICATION.md)
+- [Under-three-minute demo](docs/DEMO_SCRIPT.md)
+- [Ten-slide pitch content](docs/PITCH_DECK_CONTENT.md)
+- [Dependencies and risks](docs/DEPENDENCIES_AND_RISKS.md)
+
+MIT licensed. See [LICENSE](LICENSE).
