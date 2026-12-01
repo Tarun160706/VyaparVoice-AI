@@ -1,3 +1,4 @@
+import './env.mjs'
 import { createServer } from 'vite'
 import { createApp } from './app.mjs'
 const { app, ledger } = createApp({ serveBuilt: false })

@@ -30,6 +30,7 @@ export function createApp({
   path = process.env.DB_PATH || 'data/ledger.sqlite',
   key = process.env.GROQ_API_KEY,
   model = process.env.GROQ_MODEL || defaultModel,
+  speechKey = process.env.SARVAM_API_KEY,
   request = fetch,
   serveBuilt = true,
   clock = () => new Date(),
@@ -37,6 +38,24 @@ export function createApp({
   const ledger = openLedger(path),
     drafts = new Map(),
     app = express()
+  const attempts = {}
+  function monitor(name) {
+    return async (...args) => {
+      const a = {at:new Date().toISOString(),status:null,outcome:'Pending'}
+      attempts[name]=a
+      try {
+        const r=await request(...args)
+        a.status=r.status??null
+        const labels={400:'Invalid request or model',401:'Credential rejected',403:'Access denied',404:'Endpoint or model unavailable',422:'Invalid input',429:'Quota or rate limit'}
+        a.outcome=r.ok?'Authenticated request accepted':labels[r.status]??'Provider error'
+        return r
+      } catch(e) {
+        const code=e.cause?.code??e.name
+        a.outcome=['EACCES','ENOTFOUND','ECONNREFUSED','TimeoutError','ETIMEDOUT','ECONNRESET'].includes(code)?code:'Network failure'
+        throw e
+      }
+    }
+  }
   const today = () => businessDay(clock())
   app.disable('x-powered-by')
   app.use('/api', express.json({ limit: '8kb' }), (_req, res, next) => {
@@ -49,15 +68,27 @@ export function createApp({
   })
   app.get('/api/providers', (_req, res) =>
     res.json({
+      attempts,
       engine: key ? 'groq-preferred' : 'deterministic',
       transcription: key ? 'configured' : 'disabled',
+      tamilPlayback: Boolean(speechKey),
       groq: key ? 'configured' : 'disabled',
     })
   )
+  app.post('/api/tamil-speech', async (req,res)=>{
+    if(!speechKey)return res.status(503).json({error:'Tamil playback is not configured.'})
+    const {text}=z.object({text:z.string().trim().min(1).max(2400)}).strict().parse(req.body)
+    try{
+      const upstream=await monitor('Sarvam TTS')('https://api.sarvam.ai/text-to-speech',{method:'POST',signal:AbortSignal.timeout(9000),headers:{'api-subscription-key':speechKey,'Content-Type':'application/json'},body:JSON.stringify({text,target_language_code:'ta-IN',model:'bulbul:v3',speaker:'shubh',output_audio_codec:'wav'})})
+      if(!upstream.ok)throw Error()
+      const {audios}=z.object({audios:z.array(z.string().min(1)).min(1)}).parse(await upstream.json())
+      res.type('audio/wav').send(Buffer.from(audios[0],'base64'))
+    }catch{res.status(502).json({error:'Tamil audio unavailable.'})}
+  })
   app.post(
     '/api/transcribe',
     express.raw({
-      type: ['audio/webm', 'audio/mp4', 'audio/ogg'],
+      type: ['audio/webm', 'audio/mp4', 'audio/ogg', 'audio/wav'],
       limit: '4mb',
     }),
     async (req, res) => {
@@ -80,7 +111,7 @@ export function createApp({
             req.headers['content-type'].split(';')[0],
             locale,
             key,
-            request
+            monitor('Groq transcription')
           ),
         })
       } catch (e) {
@@ -168,10 +199,12 @@ export function createApp({
         .status(410)
         .json({ error: 'Preview expired. Start a new entry.' })
     const parsed = parse(body.text, old)
+    let fallbackReason
     const result = await enhance(body.text, parsed, {
       key,
       model,
-      request,
+      request:monitor('Groq LLM'),
+      fallback:reason=>{fallbackReason=reason},
       pending: old,
       language: body.language,
     })
@@ -180,6 +213,8 @@ export function createApp({
         .status(410)
         .json({ error: 'Preview changed or expired. Review the latest entry.' })
     const metadata = {
+      fallbackReason,
+      semanticReason:result.semanticReason,
       language: body.language,
       engine: result.engine ?? 'deterministic',
       confidence:

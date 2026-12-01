@@ -1,3 +1,4 @@
+import './env.mjs'
 import { createApp } from './app.mjs'
 const { app, ledger } = createApp()
 const port = Number(process.env.PORT || 3000)

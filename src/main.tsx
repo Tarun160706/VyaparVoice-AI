@@ -22,7 +22,22 @@ function App() {
     ),
     [error, setError] = useState(''),
     [provider, setProvider] = useState('Connecting')
-  const voice = useVoice(language, () => {
+  const [cloudPlayback,setCloudPlayback]=useState(false)
+  const [attempts,setAttempts]=useState<Record<string,{status:number|null,outcome:string,at:string}>>({})
+  const [panel,setPanel]=useState(false)
+  useEffect(()=>{
+    let active=true
+    async function load(){
+      try{
+        const p=await api<{groq:string,tamilPlayback:boolean,attempts:typeof attempts}>('providers')
+        if(active){setAttempts(p.attempts??{});setCloudPlayback(p.tamilPlayback);setProvider(p.groq==='configured'?'Groq configured':'Key-free mode')}
+      }catch{if(active)setProvider('API unavailable')}
+    }
+    void load()
+    const timer=panel?setInterval(load,2500):undefined
+    return ()=>{active=false;clearInterval(timer)}
+  },[panel])
+  const voice = useVoice(language, provider==='Groq configured', cloudPlayback, () => {
     setDate(today())
     refresh((n) => n + 1)
   })
@@ -33,20 +48,18 @@ function App() {
     Promise.all([
       api<Summary>('summary?date=' + date),
       api<Entry[]>('transactions?date=' + date),
-      api<{ groq: string }>('providers'),
+
     ])
-      .then(([summary, rows, p]) => {
+      .then(([summary, rows]) => {
         if (active) {
           setData({ summary, rows })
-          setProvider(
-            p.groq === 'configured' ? 'Groq configured' : 'Key-free mode'
-          )
+
         }
       })
       .catch(() => {
         if (active) {
           setError('Ledger unavailable.')
-          setProvider('API unavailable')
+
         }
       })
     return () => {
@@ -126,7 +139,7 @@ function App() {
             <span>India Standard Time</span>
           </div>
         </div>
-        <section className="hero" aria-label="Voice bookkeeper">
+        <section lang={ta?'ta':'en'} className="hero" aria-label="Voice bookkeeper">
           <div className="hero-label">
             <Icon name="wave" size={17} /> VOICE BOOKKEEPER
           </div>
@@ -143,7 +156,7 @@ function App() {
               className={'mic ' + (voice.state === 'LISTENING' ? 'pulse' : '')}
               onClick={voice.listen}
               disabled={
-                voice.speaking || ['PROCESSING', 'SAVING'].includes(voice.state)
+                provider==='Connecting' || voice.speaking || ['PROCESSING', 'SAVING'].includes(voice.state)
               }
             >
               <Icon name="mic" />
@@ -168,7 +181,7 @@ function App() {
         </section>
         <section className="interaction" aria-label="Conversation">
           <p className="hint">
-            <b>Try saying</b> “
+            {voice.source==='groq'&&<span>Groq microphone audio · </span>}<b>Try saying</b> “
             {ta
               ? 'இன்னைக்கு 5 கிலோ அரிசி 500 ரூபாய்க்கு விற்றேன்.'
               : 'I sold 5 kilograms of rice for 500 rupees.'}
@@ -239,7 +252,7 @@ function App() {
               </button>
             </div>
           )}
-          <details>
+          <details onToggle={e=>setPanel(e.currentTarget.open)}>
             <summary>
               <Icon name="mic" size={16} />
               Microphone diagnostics
@@ -284,6 +297,13 @@ function App() {
                 'Final transcript': voice.diagnostics.final,
                 'Recognition error': voice.diagnostics.error,
                 'Backend provider': provider,
+                'Selection':voice.choice?'Manual':provider==='Groq configured'&&voice.source==='browser'?'Automatic · microphone recording API unavailable':'Automatic',
+                'Last capture attempt':voice.lastCapture,
+                'Last playback':voice.lastPlayback,
+                ...Object.fromEntries(['Groq transcription','Groq LLM','Sarvam TTS'].map(name=>{
+                  const a=attempts[name]
+                  return [name,a?(a.status===null?'No HTTP response':'HTTP '+a.status)+' · '+a.outcome+' · '+new Date(a.at).toLocaleTimeString():'No upstream attempt since restart']
+                })),
                 'Last intent': voice.extraction,
                 'Playback voices':
                   voice.voices

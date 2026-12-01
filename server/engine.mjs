@@ -26,9 +26,13 @@ words(
   'ஒரு ஓர் இரு ரெண்டு மூணு நாலு அஞ்சு பன்னிரண்டு பதினைந்து இருபத்து முப்பத்து ஐம்பத்து',
   [1, 1, 2, 2, 3, 4, 5, 12, 15, 20, 30, 50]
 )
+// Normalize individual number words, independently of item and word order.
+words('onnu ondru rendu irandu moonu moondru naalu anju aindhu aaru ezhu ettu onbadhu pathu',
+  [1,1,2,2,3,3,4,5,5,6,7,8,9,10])
+words('irunuru munnooru ainuru ainooru aynuru aynnuru',[200,300,500,500,500,500])
 const scales = new Map(
   Object.entries({
-    hundred: 100,
+    nooru: 100, aayiram: 1000, hundred: 100,
     நூறு: 100,
     thousand: 1000,
     ஆயிரம்: 1000,
@@ -38,6 +42,7 @@ const scales = new Map(
 export function normalize(input) {
   let text = input
     .normalize('NFC')
+    .replace(/வித்துட்டேன்|விற்றுட்டேன்/g,'விற்றேன்').replace(/வாங்கிட்டேன்|வாங்கினென்/g,'வாங்கினேன்').replace(/ருவாய்க்கு|ரூவாய்க்கு/g,'ரூபாய்க்கு').replace(/ருவா|ரூவா/g,'ரூபாய்')
     .replace(/[\u200b-\u200d\ufeff]/g, '')
     .replace(/([\u0be6-\u0bef])/g, (c) => String(c.charCodeAt(0) - 0xbe6))
     .replace(/\b(rs|inr)\.\s*/gi, '$1 ')
@@ -45,7 +50,11 @@ export function normalize(input) {
     .toLowerCase()
     .replace(/[’']/g, '')
     .replace(/(?<=\d),(?=\d)/g, '')
-    .replace(/([a-z])-([a-z])/g, '$1 $2')
+    .replace(/(?<=[a-z])-(?=[a-z])/g,' ')
+    .replace(/\b(anju|rendu|moonu|naalu|aindhu)(?:gilo|kilo)\b/g,'$1 kilo')
+    .replace(/\b(?:innaikku|inneykki|innaiki|innikki)\b/g,'today')
+    .replace(/\b(?:roobaa?(?:ikku|iku|kku)?|roobai(?:kku)?|rubaai(?:kku)?|roova(?:ikku)?)\b/g,'rupees')
+    .replace(/\b(?:vitten|vitthaen|vituttaen|vittren)\b/g,'sold')
     .replace(/[!?;,]/g, ' ')
     .replace(/\.(?!\d)/g, ' ')
     .trim()
@@ -139,6 +148,7 @@ export function amountIn(text, bare = false) {
     return null
   const s = normalize(text)
   const hits = [...s.matchAll(money)]
+  if (/\\b\\d+\\s+(?:or|illai|illa)\\s+\\d+\\b|\\d+\\s+அல்லது\\s+\\d+/.test(s)) return null
   if (
     /-\s*(?:₹|rs|inr)|\d\.\d+\.\d|(?:₹|rs|inr)\s*\.\d|(?:^|\s)\.\d+\s*(?:rupees?|ரூ)/i.test(
       s

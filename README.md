@@ -63,7 +63,7 @@ Expand **Microphone diagnostics** under the preview. The browser path shows sess
 
 A language change during recording ends that session. Tap again to start with the selected locale. A provider rejection such as `language-not-supported` stays visible. Installed Tamil synthesis voices affect playback only. English and Tamil are the supported ledger languages.
 
-With **GROQ_API_KEY** configured on the server, choose **Groq audio · sends microphone clip** in diagnostics to use multilingual `whisper-large-v3-turbo`. Tap once to record and again to send. Recording stops at 25 seconds. This provider requires microphone permission, MediaRecorder, a secure context, network access and a supported WebM, MP4 or Ogg encoder. It sends the clip through Express to Groq for transcription and returns final text after upload. The server limits clips to 4 MB and keeps no recording on disk. Configured semantic extraction sends transcripts and pending fields to Groq even when using browser recognition. No key is required for the browser and local parser path. [Groq speech-to-text](https://console.groq.com/docs/speech-to-text) · [Groq models](https://console.groq.com/docs/models)
+With **GROQ_API_KEY** configured on the server, compatible browsers default to **Groq audio · sends microphone clip** using multilingual `whisper-large-v3-turbo`. Tap once to record and again to send. Recording stops at 25 seconds. This provider requires microphone permission, MediaRecorder, a secure context, network access and a supported WebM, MP4 or Ogg encoder. It sends the clip through Express to Groq for transcription and returns final text after upload. The server limits clips to 4 MB and keeps no recording on disk. Configured semantic extraction sends transcripts and pending fields to Groq even when using browser recognition. No key is required for the browser and local parser path. [Groq speech-to-text](https://console.groq.com/docs/speech-to-text) · [Groq models](https://console.groq.com/docs/models)
 
 Try “A customer bought three packets of biscuits for 60 rupees”, “இன்னைக்கு milk விற்று 150 ரூபாய் கிடைத்தது”, “Show my recent sales” or “Tell me today's business summary”. To change a pending product, say “Change the item to red rice”. To abandon it, say “ரத்து செய்”.
 
@@ -105,3 +105,14 @@ GitHub Actions installs the locked dependencies, type-checks, tests, builds, sta
 - [Dependencies and risks](docs/DEPENDENCIES_AND_RISKS.md)
 
 MIT licensed. See [LICENSE](LICENSE).
+## Tamil playback
+
+Optionally set SARVAM_API_KEY from your Sarvam account in the backend .env and restart. Tamil response text is sent to Sarvam Bulbul V3 for WAV playback. English uses browser synthesis. On network, credit, playback or service failure, the app tries the device Tamil voice and keeps the written response visible. Pay-as-you-go Bulbul V3 is ₹3 per 1,000 characters as checked December 2026. Access depends on account credits, rate limits, connectivity and browser audio permission. [Pricing](https://www.sarvam.ai/api-pricing) · [API](https://docs.sarvam.ai/api-reference/text-to-speech/convert)
+## Tamil transcription model comparison
+
+The optional server variable `GROQ_TRANSCRIPTION_MODEL` selects `whisper-large-v3-turbo` (existing default) or `whisper-large-v3`. Set it in the project .env and restart the server, or recreate the Compose service. Tamil recording sends the original MediaRecorder bytes to Groq transcriptions with language `ta` and a short Tamil-script retail vocabulary prompt. The model may still return Latin script.
+
+For accuracy-sensitive evaluation, try full V3 first. To compare, run `node scripts/compare-tamil.mjs "C:\recordings\retail.wav"` from the repository on a machine with Groq access. This sends the same clip twice, incurs transcription usage for both calls, and prints their transcripts locally. Compare the spoken product, transaction direction, quantity and total across several shop recordings before selecting a default. [Groq model comparison](https://console.groq.com/docs/speech-to-text)
+
+The original transcript is retained in the ledger. Spoken rupee amounts are grounded locally. If a product translation cannot be verified, the preview uses the product words from the transcript. Diagnostics display the model decision or rejection reason without its raw response.
+

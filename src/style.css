@@ -548,3 +548,9 @@ footer span {
   margin: 0;
   min-width: 0;
 }
+.hero:lang(ta){display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);column-gap:1rem}
+.hero:lang(ta)>:not(.shop){grid-column:1}
+.hero:lang(ta) h2{line-height:1.5;font-size:clamp(1.55rem,3.2vw,2.65rem);max-width:100%;overflow-wrap:anywhere;letter-spacing:normal}
+.hero:lang(ta) .shop{position:static;grid-column:2;grid-row:1 / span 4;align-self:center;width:100%;height:auto}
+@media(max-width:530px){.hero:lang(ta){display:block}.hero:lang(ta) .shop{display:none}.hero:lang(ta) p{max-width:100%}}
+

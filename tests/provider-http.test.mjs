@@ -2,8 +2,8 @@ import { it, expect, vi, afterEach } from 'vitest'
 import { once } from 'node:events'
 import { createApp } from '../server/app.mjs'
 let server, ledger, url
-async function start(key = '', request = vi.fn()) {
-  const instance = createApp({ path: ':memory:', key, request })
+async function start(key = '', request = vi.fn(), speechKey='') {
+  const instance = createApp({ path: ':memory:', key, request, speechKey })
   ledger = instance.ledger
   server = instance.app.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -120,6 +120,10 @@ it('forwards audio as a multipart clip with the explicit Tamil language', async 
   await start('test', mock)
   expect(await (await clip()).json()).toEqual({ text: 'அரிசி விற்றேன்' })
   const outbound = mock.mock.calls[0][1]
+  expect(mock.mock.calls[0][0].endsWith('/audio/transcriptions')).toBe(true)
+  expect(outbound.body.get('prompt')).toContain('தமிழ்')
+  expect(outbound.body.get('file').name).toBe('entry.webm')
+  expect(outbound.body.get('file').type).toBe('audio/webm')
   expect(outbound.body.get('language')).toBe('ta')
   expect(outbound.body.get('file').size).toBe(14)
   expect(outbound.body.get('model')).toBe('whisper-large-v3-turbo')
@@ -142,4 +146,66 @@ it('rejects a low-speech clip even when the provider emits confirmation text', a
     }),
   }))
   expect((await clip()).status).toBe(502)
+})
+it('synthesizes Tamil through the backend with an optional credential',async()=>{
+ const request=vi.fn(async()=>({ok:true,json:async()=>({audios:['UklGRg==']})}))
+ await start('',request,'test-only')
+ const r=await fetch(url+'tamil-speech',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:'சரி'})})
+ expect(r.status).toBe(200);expect(await r.text()).toBe('RIFF')
+ expect(JSON.parse(request.mock.calls[0][1].body).target_language_code).toBe('ta-IN')
+})
+it('clarifies a low-confidence interpretation without creating a draft',async()=>{
+ await start('test',async()=>model({type:'SALE',description:'milk',confidence:.4}))
+ const r=await reply('milk ஐநூறு ரூபாய் விற்றேன்',undefined,'ta-IN')
+ expect(r.kind).toBe('clarify');expect(r.draft).toBeUndefined()
+})
+it('understands colloquial Tamil currency in a mixed sale',async()=>{
+ await start()
+ const r=await reply('milk ஐநூறு ரூவா வித்துட்டேன்',undefined,'ta-IN')
+ expect(r.draft).toMatchObject({description:'milk',amountPaise:50000,type:'SALE'})
+})
+it('distinguishes configured credentials from a rejected upstream request',async()=>{
+  await start('unit-test',async()=>({ok:false,status:401}))
+  const providers=async()=>(await fetch(url+'providers')).json()
+  expect((await providers()).attempts).toEqual({})
+  const result=await reply('Sold tea for 25 rupees')
+  expect(result.engine).toBe('deterministic')
+  expect(result.fallbackReason).toBe('Upstream HTTP error')
+  expect((await providers()).attempts['Groq LLM']).toMatchObject({status:401,outcome:'Credential rejected'})
+})
+it.each([
+ ['Innaikku anju kilo arisi ainuru roobaikku vitten','arisi'],
+ ['Inneykki anjugilo carrots aynuru roobai vitten','carrots'],
+ ['இன்னைக்கு அஞ்சு கிலோ அரிசி ஐநூறு ரூவாய்க்கு வித்தேன்','அரிசி'],
+ ['Today I sold five kilos of rice for five hundred rupees','rice'],
+])('grounds item, quantity and money from %s',async(text,item)=>{
+ await start()
+ const r=await reply(text,undefined,'ta-IN')
+ expect(r.draft).toMatchObject({type:'SALE',description:item,quantity:5,amountPaise:50000,transcript:text})
+})
+it('accepts Romanized item evidence with a supported translation',async()=>{
+ await start('test',async()=>model({type:'SALE',sourceItem:'arisi',description:'rice',confidence:.91}))
+ const r=await reply('anju kilo arisi ainuru roobaikku vitten',undefined,'ta-IN')
+ expect(r.engine).toBe('groq');expect(r.draft).toMatchObject({description:'rice',amountPaise:50000})
+})
+it.each([
+ [{type:'OTHER'},'Schema rejection: type'],
+ [{type:'SALE',confidence:'high'},'Schema rejection: confidence'],
+ [{type:'SALE',sourceItem:'gold'},'Item absent'],
+])('explains rejected provider fields',async(value,reason)=>{
+ await start('test',async()=>model(value))
+ expect((await reply('some garbled sounds')).fallbackReason).toContain(reason)
+})
+it('preserves partial details and requires the missing price in the next turn',async()=>{
+ const request=vi.fn().mockResolvedValueOnce(model({type:'SALE',uncertainField:'amount',confidence:.55})).mockResolvedValueOnce(model({type:'CLARIFICATION',confidence:.98}))
+ await start('test',request)
+ const a=await reply('rendu kilo mango vitten',undefined,'ta-IN')
+ expect(a.complete).toBe(false);expect(a.draft.amountPaise).toBeNull()
+ const b=await reply('ainuru roobai',a.draft.id,'ta-IN')
+ expect(b.draft).toMatchObject({quantity:2,description:'mango',amountPaise:50000})
+})
+it('does not infer money from an unclear currency sound',async()=>{
+ await start('test',async()=>model({type:'SALE',description:'Arsi',confidence:.8}))
+ const r=await reply('Inneykki, Anjugilo Arsi, aynuru-Baekki-Vetre',undefined,'ta-IN')
+ expect(r.complete).toBe(false);expect(r.draft.amountPaise).toBeNull()
 })

@@ -9,7 +9,7 @@ import {
   type Callbacks,
 } from './capture'
 import { bestVoice, playback } from './playback'
-export function useVoice(language: Language, onSaved: () => void) {
+export function useVoice(language: Language, groq:boolean, cloudPlayback:boolean, onSaved: () => void) {
   const [state, setState] = useReducer(transition, 'IDLE'),
     [draft, renderDraft] = useState<Entry | null>(null)
   const currentDraft = useRef<Entry | null>(null)
@@ -28,7 +28,10 @@ export function useVoice(language: Language, onSaved: () => void) {
     window.SpeechRecognition || window.webkitSpeechRecognition
   )
   const [diagnostics, update] = useState(() => initial(language))
-  const [source, setSource] = useState<'browser' | 'groq'>('browser')
+  const [choice, setSource] = useState<'browser' | 'groq' | null>(null)
+  const source = choice ?? (groq && window.MediaRecorder && typeof navigator.mediaDevices?.getUserMedia==='function' ? 'groq':'browser')
+  const [lastCapture,setLastCapture]=useState('No attempt')
+  const [lastPlayback,setLastPlayback]=useState('No attempt')
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
   const [extraction, setExtraction] = useState('—')
   const stopAudio = useRef<(() => void) | null>(null)
@@ -50,9 +53,37 @@ export function useVoice(language: Language, onSaved: () => void) {
   function say(text: string) {
     setMessage(text)
     setAudioNote('')
+    if(ta&&cloudPlayback){
+      setLastPlayback("Sarvam requested")
+      const controller=new AbortController(), player=new Audio()
+      let closed=false,url=''
+      audio.current=true;setSpeaking(true)
+      const finish=(fallback=false)=>{
+        if(closed)return
+        closed=true;clearTimeout(timer);controller.abort();player.onended=player.onerror=null;player.pause()
+        if(url)URL.revokeObjectURL(url)
+        audio.current=false;setSpeaking(false)
+        if(fallback)sayLocal(text,"Sarvam request or playback failed. ")
+      }
+      const timer=setTimeout(()=>finish(true),45000)
+      stopAudio.current=()=>finish()
+      player.onended=()=>finish();player.onerror=()=>finish(true)
+      void fetch('/api/tamil-speech',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text}),signal:controller.signal}).then(async res=>{
+        if(!res.ok)throw Error()
+        const blob=await res.blob()
+        if(closed)return
+        url=URL.createObjectURL(blob);player.src=url;await player.play();if(!closed)setLastPlayback("Sarvam audio")
+      }).catch(()=>finish(true))
+      return
+    }
+    sayLocal(text)
+  }
+  function sayLocal(text:string, reason=""){
+    setLastPlayback(reason+"Browser synthesis")
     const synth = window.speechSynthesis
     const voice = synth && bestVoice(synth.getVoices(), language)
     if (!voice) {
+      setLastPlayback(reason+"Text only: no matching browser voice")
       setAudioNote(
         'No ' +
           language +
@@ -94,7 +125,7 @@ export function useVoice(language: Language, onSaved: () => void) {
           r.kind +
           (r.confidence !== undefined
             ? ' · ' + Math.round(100 * r.confidence) + '% confidence'
-            : '')
+            : '') + (r.fallbackReason?' · '+r.fallbackReason:'')+(r.semanticReason?' · '+r.semanticReason:'')
       )
       if (r.kind === 'clarify') {
         setState('CLARIFICATION')
@@ -207,6 +238,7 @@ export function useVoice(language: Language, onSaved: () => void) {
       fail(code) {
         if (mic.current !== session) return
         mic.current = null
+
         setState('ERROR')
         const reasons: Record<string, string> = {
           'not-allowed': 'Allow the microphone in site settings.',
@@ -234,11 +266,12 @@ export function useVoice(language: Language, onSaved: () => void) {
           'Microphone · ' +
             code +
             '. ' +
-            (reasons[code] ?? 'Retry or use text input.')
+            (reasons[code] ?? 'Retry or use text input.')+(source==='groq'&&supported?' Retry Groq or select browser recognition in diagnostics.':'')
         )
       },
     }
     try {
+      setLastCapture(source==="groq"?"Groq recorder":"Browser recognition")
       session =
         source === 'groq'
           ? audioCapture(language, cb)
@@ -277,7 +310,7 @@ export function useVoice(language: Language, onSaved: () => void) {
     interrupt,
     diagnostics,
     source,
-    setSource,
+    setSource,choice,lastCapture,lastPlayback,
     voices,
     extraction,
     listen,

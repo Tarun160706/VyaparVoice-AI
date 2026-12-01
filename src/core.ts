@@ -23,6 +23,8 @@ export type Intent = {
   kind: string
   draft?: Entry
   complete?: boolean
+  semanticReason?: string
+  fallbackReason?: string
   engine?: string
   confidence?: number
   message?: string
