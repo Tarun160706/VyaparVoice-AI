@@ -2,6 +2,8 @@
 
 React renders the ledger. The browser performs live recognition in en-IN or ta-IN and returns interim text and final results. The app passes the final transcript to Express after recognition ends. Recognition remains disabled during synthesis. Reopening the microphone requires a tap, including for confirmation. No raw audio is stored by this application.
 
+Web Speech uses a fresh instance per turn, cumulative final/interim buffers, deadlines and detached handlers before parsing. A missing end event can still deliver a captured final exactly once. Silence and interim-only sessions surface errors. Playback listens for device voice changes and has its own release deadline. The optional audio provider uses MediaRecorder with a separate backend transcription request. Language changes discard the active recording and preserve the pending preview.
+
 ## Conversation
 
 | Current state | Event | Next state |
@@ -21,7 +23,7 @@ The transition table in src/machine.ts guards state changes. The microphone and 
 
 ## Intent extraction
 
-Normalize case, punctuation and known number words. Match anchored commands and query grammar, then extract type, currency-tagged total, quantity and unit. Remove matched transaction language to obtain an item description. English “for 500” and standalone amounts in clarification are supported. Ambiguous currency totals and unsupported unit-price expressions request clarification. The engine never multiplies quantity by a guessed price. Optional Groq runs for an unknown initial intent, has a 3.5-second deadline, accepts a two-field JSON schema and cannot supply money or write data. Known commands, queries and corrections stay local.
+Normalize case, punctuation and known number words. Match anchored commands and query grammar, then extract type, currency-tagged total, quantity and unit. Remove matched transaction language to obtain an item description. English “for 500” and standalone amounts in clarification are supported. Ambiguous currency totals and unsupported unit-price expressions request clarification. The engine never multiplies quantity by a guessed price. When configured, Groq receives each transcript, its locale and the pending transaction fields, with a five-second timeout. The backend validates typed JSON suggestions, grounds amounts locally and checks explicit confirmation independently. Unusable suggestions fall back to the deterministic result. Financial answers come from SQLite.
 
 ## Storage
 
@@ -35,11 +37,12 @@ All amounts, including summary totals, are integer paise. JSON body size is limi
 | --- | --- | --- |
 | GET | /api/health | Database probe, returns ok |
 | GET | /api/providers | Local engine and Groq configuration; no key returned |
+| POST | /api/transcribe?language=ta-IN | Raw audio/webm, audio/mp4 or audio/ogg. Returns final text. Accepts en-IN or ta-IN, requires configured Groq. |
 | POST | /api/intent | text, language, optional draftId. Returns draft and completeness, confirm, cancel, query with answer, or unknown |
 | POST | /api/transactions | draftId and confirmed=true. New commit 201; replay 200 with duplicate=true |
 | GET | /api/transactions | Optional date=YYYY-MM-DD. Recent rows for that day |
 | GET | /api/summary | Same date filter. Returns sales, expenses, net, count and day |
-| POST | /api/query | query in sales/expenses/net/recent and optional language. Returns today's answer |
+| POST | /api/query | query in sales/expenses/net/recent/recentSales/summary and optional language. Returns today's answer |
 
 An expired draft returns 410. Incomplete saves return 422. An unexpected storage error returns 503. A malformed startup storage path must be corrected before server startup. Provider status distinguishes configured from disabled; it does not probe credential validity.
 

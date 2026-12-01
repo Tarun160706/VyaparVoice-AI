@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { z } from 'zod'
 import { businessDay, openLedger } from './db.mjs'
 import { parse } from './engine.mjs'
-import { enhance } from './provider.mjs'
+import { enhance, defaultModel, queryNames, transcribe } from './provider.mjs'
 
 const language = z.enum(['en-IN', 'ta-IN']).default('en-IN')
 const intent = z
@@ -17,9 +17,7 @@ const intent = z
 const confirmation = z
   .object({ draftId: z.uuid(), confirmed: z.literal(true) })
   .strict()
-const query = z
-  .object({ query: z.enum(['sales', 'expenses', 'net', 'recent']), language })
-  .strict()
+const query = z.object({ query: z.enum(queryNames), language }).strict()
 const filter = z.object({ date: z.iso.date().optional() }).strict()
 export const money = (p) =>
   new Intl.NumberFormat('en-IN', {
@@ -31,7 +29,8 @@ export const money = (p) =>
 export function createApp({
   path = process.env.DB_PATH || 'data/ledger.sqlite',
   key = process.env.GROQ_API_KEY,
-  model = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+  model = process.env.GROQ_MODEL || defaultModel,
+  request = fetch,
   serveBuilt = true,
   clock = () => new Date(),
 } = {}) {
@@ -49,7 +48,51 @@ export function createApp({
     res.json({ ok: true })
   })
   app.get('/api/providers', (_req, res) =>
-    res.json({ engine: 'deterministic', groq: key ? 'configured' : 'disabled' })
+    res.json({
+      engine: key ? 'groq-preferred' : 'deterministic',
+      transcription: key ? 'configured' : 'disabled',
+      groq: key ? 'configured' : 'disabled',
+    })
+  )
+  app.post(
+    '/api/transcribe',
+    express.raw({
+      type: ['audio/webm', 'audio/mp4', 'audio/ogg'],
+      limit: '4mb',
+    }),
+    async (req, res) => {
+      if (!key)
+        return res
+          .status(503)
+          .json({
+            error:
+              'Groq audio requires a server-side GROQ_API_KEY. Select browser recognition.',
+          })
+      const locale = z.enum(['ta-IN', 'en-IN']).parse(req.query.language)
+      if (!Buffer.isBuffer(req.body) || !req.body.length)
+        return res
+          .status(400)
+          .json({ error: 'Send nonempty WebM, MP4 or Ogg audio.' })
+      try {
+        return res.json({
+          text: await transcribe(
+            req.body,
+            req.headers['content-type'].split(';')[0],
+            locale,
+            key,
+            request
+          ),
+        })
+      } catch (e) {
+        return res
+          .status(502)
+          .json({
+            error: e.message.startsWith('Transcription provider')
+              ? e.message
+              : 'Transcription failed, timed out or returned no usable text. Retry or select browser recognition.',
+          })
+      }
+    }
   )
   app.get('/api/summary', (req, res) =>
     res.json(ledger.summary(filter.parse(req.query).date ?? today()))
@@ -60,8 +103,15 @@ export function createApp({
   function answer(q, lang) {
     const day = today(),
       ta = lang === 'ta-IN'
-    if (q === 'recent') {
-      const rows = ledger.history(day).slice(0, 5)
+    if (q === 'summary')
+      return ['sales', 'expenses', 'net']
+        .map((metric) => answer(metric, lang))
+        .join(' ')
+    if (q === 'recent' || q === 'recentSales') {
+      const rows =
+        q === 'recentSales'
+          ? ledger.recentSales(day)
+          : ledger.history(day).slice(0, 5)
       return rows.length
         ? rows
             .map(
@@ -118,9 +168,24 @@ export function createApp({
         .status(410)
         .json({ error: 'Preview expired. Start a new entry.' })
     const parsed = parse(body.text, old)
-    const result = old
-      ? parsed
-      : await enhance(body.text, parsed, { key, model })
+    const result = await enhance(body.text, parsed, {
+      key,
+      model,
+      request,
+      pending: old,
+      language: body.language,
+    })
+    if (old && drafts.get(old.id) !== old)
+      return res
+        .status(410)
+        .json({ error: 'Preview changed or expired. Review the latest entry.' })
+    const metadata = {
+      language: body.language,
+      engine: result.engine ?? 'deterministic',
+      confidence:
+        result.confidence ??
+        (result.kind === 'unknown' ? 0 : result.kind === 'clarify' ? 0.5 : 0.9),
+    }
     if (result.kind === 'draft') {
       if (old) drafts.delete(old.id)
       const draft = {
@@ -133,7 +198,7 @@ export function createApp({
       }
       if (drafts.size >= 1000) drafts.delete(drafts.keys().next().value)
       drafts.set(draft.id, draft)
-      const ta = draft.language === 'ta-IN',
+      const ta = body.language === 'ta-IN',
         complete = Boolean(
           draft.amountPaise && draft.description && draft.quantity !== 0
         )
@@ -143,7 +208,9 @@ export function createApp({
       const message = !draft.amountPaise
         ? ta
           ? 'மொத்த தொகை எத்தனை ரூபாய்?'
-          : 'What was the total amount in rupees?'
+          : draft.type === 'SALE'
+          ? 'How much money did you receive?'
+          : 'How much did you pay in total?'
         : !draft.description
         ? ta
           ? 'எந்த பொருள்?'
@@ -164,15 +231,23 @@ export function createApp({
           ' of ' +
           money(draft.amountPaise) +
           '?'
-      return res.json({ kind: 'draft', draft, complete, message })
+      return res.json({
+        kind: 'draft',
+        draft,
+        complete,
+        message,
+        ...metadata,
+        confidence: result.confidence ?? (complete ? 0.9 : 0.55),
+      })
     }
     if (result.kind === 'cancel' && old) drafts.delete(old.id)
     if (result.kind === 'query')
       return res.json({
         ...result,
+        ...metadata,
         message: answer(result.query, body.language),
       })
-    return res.json(result)
+    return res.json({ ...result, ...metadata })
   })
   app.post('/api/transactions', (req, res) => {
     const { draftId } = confirmation.parse(req.body)

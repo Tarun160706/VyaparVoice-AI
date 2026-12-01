@@ -34,6 +34,13 @@ export function openLedger(path) {
       )
       return one.get(d.id)
     },
+    recentSales(day) {
+      return db
+        .prepare(
+          "SELECT * FROM entries WHERE day=? AND type='SALE' ORDER BY createdAt DESC,rowid DESC LIMIT 5"
+        )
+        .all(day)
+    },
     history(day) {
       return db
         .prepare(

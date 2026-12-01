@@ -7,12 +7,12 @@
 | Runtime | Node v24.13.0, npm 11.6.2. No WSL used. |
 | Dependencies | Direct npm registry installation returned EACCES in this environment. A public-registry lockfile was resolved offline using existing local package metadata. Local checks used corresponding installed npm packages. A fresh online npm ci remains a CI check. |
 | TypeScript | npm.cmd run typecheck passed. |
-| Vitest | npm.cmd test passed 62 tests in three files. Includes parser, corrections, state transitions, provider failure cases, HTTP API validation, concurrent duplicate confirmation, date boundary and SQLite persistence. |
+| Vitest | npm.cmd test passed 114 tests in six files. Includes parser, corrections, state transitions, provider failure cases, HTTP API validation, concurrent duplicate confirmation, date boundary and SQLite persistence. |
 | Frontend | npm.cmd run build passed and emitted HTML, JavaScript and CSS in dist. |
 | Development server | npm.cmd run dev started with no .env. The main HTML, transformed React module, health, provider and summary endpoints returned HTTP 200. |
 | Production smoke | Ran scripts/smoke.mjs against the production entry point with a disposable in-memory database and no key. Built JS/CSS served, Tamil sale and English expense confirmed, duplicate saves returned the original entries, and the daily net increased by ₹200. |
 | Docker Compose | docker compose config --quiet passed without .env. Docker CLI could not reach the engine. Image build, runtime health and volume behavior await a Docker-enabled runner. |
-| Live speech and visual QA | Browser access host was unavailable. Physical microphone capture, device speech synthesis, screen layout and browser permission prompts remain manual checks. |
+| Live speech and visual QA | Browser access host was unavailable. Headless Chrome and Edge exited before running the built UI fixture. Vitest recognition and playback tests used mocks. Physical microphone capture, device speech synthesis, screen layout and browser permission prompts remain manual checks. |
 | Groq | Mocked response, timeout, missing-key and invalid-schema paths tested. Live provider credentials were not used. |
 
 ## Reproduce

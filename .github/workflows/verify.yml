@@ -16,6 +16,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: node scripts/browser-smoke.mjs google-chrome
       - run: docker compose build
       - run: test ! -e .env && docker compose up -d --wait --wait-timeout 90
       - run: curl -fsS http://localhost:3000/api/health | jq -e '.ok == true'

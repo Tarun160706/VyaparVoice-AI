@@ -55,7 +55,17 @@ Ask “What are today's total sales?”, “What are today's expenses?”, “Ho
 
 A responsive React/TypeScript dashboard shows sales, expenses, net cash flow, transaction count, relative sales and expense bars, and the most recent 100 entries for the selected date. Recorded money uses integer paise. Voice status, transcript, date and selected language stay visible during review.
 
-Browser microphone → Web Speech recognition → Express intent endpoint → deterministic Tamil/English grammar → preview and speech synthesis → explicit confirmation → SQLite → dashboard and spoken answers. Groq is optional for unfamiliar wording. The backend validates its JSON, grounds descriptions in the transcript and computes amounts locally. A provider failure returns to local handling.
+Browser microphone → Web Speech recognition → Express intent endpoint → deterministic Tamil/English grammar → preview and speech synthesis → explicit confirmation → SQLite → dashboard and spoken answers. With a configured key, Groq is the preferred semantic parser for each turn, including corrections with pending draft context. The backend validates its JSON, grounds descriptions in the transcript and computes amounts locally. A provider failure returns to local handling.
+
+## Diagnose a microphone turn
+
+Expand **Microphone diagnostics** under the preview. The browser path shows session locale, interim and final words, lifecycle event, error code, intent engine and installed playback voices. If the final transcript is wrong or absent, troubleshoot recognition first. If the final transcript is right but the preview differs, correct the entry and retain the transcript for a parser regression. Intent confidence is a heuristic or model score, not measured recognition accuracy.
+
+A language change during recording ends that session. Tap again to start with the selected locale. A provider rejection such as `language-not-supported` stays visible. Installed Tamil synthesis voices affect playback only. English and Tamil are the supported ledger languages.
+
+With **GROQ_API_KEY** configured on the server, choose **Groq audio · sends microphone clip** in diagnostics to use multilingual `whisper-large-v3-turbo`. Tap once to record and again to send. Recording stops at 25 seconds. This provider requires microphone permission, MediaRecorder, a secure context, network access and a supported WebM, MP4 or Ogg encoder. It sends the clip through Express to Groq for transcription and returns final text after upload. The server limits clips to 4 MB and keeps no recording on disk. Configured semantic extraction sends transcripts and pending fields to Groq even when using browser recognition. No key is required for the browser and local parser path. [Groq speech-to-text](https://console.groq.com/docs/speech-to-text) · [Groq models](https://console.groq.com/docs/models)
+
+Try “A customer bought three packets of biscuits for 60 rupees”, “இன்னைக்கு milk விற்று 150 ரூபாய் கிடைத்தது”, “Show my recent sales” or “Tell me today's business summary”. To change a pending product, say “Change the item to red rice”. To abandon it, say “ரத்து செய்”.
 
 ## Browser and language support
 
@@ -73,7 +83,7 @@ All variables are optional. Copy `.env.example` to `.env` only to override defau
 | PORT | 3000 | npm listener or Compose host port. Container listens on 3000. |
 | DB_PATH | data/ledger.sqlite | Local SQLite file. Compose fixes this to /app/data/ledger.sqlite. |
 | GROQ_API_KEY | empty | Server-only optional provider credential. Empty selects fully key-free intent processing. |
-| GROQ_MODEL | llama-3.3-70b-versatile | Groq chat model for JSON-mode classification. |
+| GROQ_MODEL | openai/gpt-oss-20b | Groq chat model for JSON-mode classification. |
 
 ## Verification and deployment
 

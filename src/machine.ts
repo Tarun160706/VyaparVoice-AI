@@ -8,7 +8,13 @@ const transitions: Record<State, State[]> = {
   AWAITING_CONFIRMATION: ready,
   SUCCESS: ready,
   ERROR: ready,
-  LISTENING: ['PROCESSING', 'ERROR', 'IDLE'],
+  LISTENING: [
+    'PROCESSING',
+    'ERROR',
+    'IDLE',
+    'AWAITING_CONFIRMATION',
+    'CLARIFICATION',
+  ],
   PROCESSING: [
     'CLARIFICATION',
     'AWAITING_CONFIRMATION',

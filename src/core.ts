@@ -23,6 +23,8 @@ export type Intent = {
   kind: string
   draft?: Entry
   complete?: boolean
+  engine?: string
+  confidence?: number
   message?: string
 }
 export type Summary = {
@@ -51,11 +53,12 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
     '/api/' + path,
     body
       ? {
+          signal: AbortSignal.timeout(15000),
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         }
-      : undefined
+      : { signal: AbortSignal.timeout(15000) }
   )
   const data = await res.json()
   if (!res.ok)
@@ -69,7 +72,12 @@ export interface Recognition {
   interimResults: boolean
   continuous: boolean
   start(): void
+  stop(): void
   abort(): void
+  onstart: (() => void) | null
+  onspeechstart: (() => void) | null
+  onspeechend: (() => void) | null
+  onnomatch: (() => void) | null
   onresult:
     | ((e: {
         results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>

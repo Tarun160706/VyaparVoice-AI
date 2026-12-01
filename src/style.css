@@ -534,3 +534,17 @@ footer span {
     font-size: 30px;
   }
 }
+.diagnostics {
+  display: grid;
+  grid-template-columns: minmax(8em, auto) 1fr;
+  gap: 0.3rem 1rem;
+  margin: 1rem 0;
+  overflow-wrap: anywhere;
+}
+.diagnostics dt {
+  font-weight: 600;
+}
+.diagnostics dd {
+  margin: 0;
+  min-width: 0;
+}

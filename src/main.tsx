@@ -95,9 +95,12 @@ function App() {
             <Icon name="globe" size={17} />
             <select
               aria-label="Speech language"
-              disabled={voice.locked || !!pending}
+              disabled={['PROCESSING', 'SAVING'].includes(voice.state)}
               value={language}
-              onChange={(e) => lang(e.target.value as Language)}
+              onChange={(e) => {
+                voice.interrupt()
+                lang(e.target.value as Language)
+              }}
             >
               <option value="en-IN">English (India)</option>
               <option value="ta-IN">தமிழ் · Tamil</option>
@@ -154,7 +157,11 @@ function App() {
             </button>
             <span className="voice-status" role="status">
               <i />
-              {voice.speaking ? 'Speaking' : stateLabel[voice.state]}
+              {voice.speaking
+                ? 'Speaking'
+                : voice.state === 'LISTENING'
+                ? voice.diagnostics.phase
+                : stateLabel[voice.state]}
             </span>
           </div>
           <Shop />
@@ -167,7 +174,7 @@ function App() {
               : 'I sold 5 kilograms of rice for 500 rupees.'}
             ”
           </p>
-          {!voice.supported && (
+          {!voice.supported && voice.source === 'browser' && (
             <p className="notice">
               This browser does not offer speech recognition. Open in Chrome or
               use text input.
@@ -232,6 +239,64 @@ function App() {
               </button>
             </div>
           )}
+          <details>
+            <summary>
+              <Icon name="mic" size={16} />
+              Microphone diagnostics
+            </summary>
+            <label>
+              Recognition provider{' '}
+              <select
+                aria-label="Recognition provider"
+                value={voice.source}
+                disabled={['PROCESSING', 'SAVING'].includes(voice.state)}
+                onChange={(e) => {
+                  voice.interrupt()
+                  voice.setSource(e.target.value as 'browser' | 'groq')
+                }}
+              >
+                <option value="browser">Browser speech recognition</option>
+                <option
+                  value="groq"
+                  disabled={
+                    provider !== 'Groq configured' ||
+                    !window.MediaRecorder ||
+                    !navigator.mediaDevices?.getUserMedia
+                  }
+                >
+                  Groq audio · sends microphone clip
+                </option>
+              </select>
+            </label>
+            <dl className="diagnostics">
+              {Object.entries({
+                'Browser recognition': voice.supported
+                  ? 'API present; language support depends on provider'
+                  : 'Unavailable',
+                'Selected language': language,
+                'Last session language':
+                  voice.diagnostics.event === '—'
+                    ? '—'
+                    : voice.diagnostics.locale,
+                'Recognition state': voice.diagnostics.phase,
+                'Last event': voice.diagnostics.event,
+                'Interim transcript': voice.diagnostics.interim,
+                'Final transcript': voice.diagnostics.final,
+                'Recognition error': voice.diagnostics.error,
+                'Backend provider': provider,
+                'Last intent': voice.extraction,
+                'Playback voices':
+                  voice.voices
+                    .map((v) => v.name + ' (' + v.lang + ')')
+                    .join(', ') || 'None reported',
+              }).map(([label, value]) => (
+                <React.Fragment key={label}>
+                  <dt>{label}</dt>
+                  <dd>{value || '—'}</dd>
+                </React.Fragment>
+              ))}
+            </dl>
+          </details>
           <details>
             <summary>
               <Icon name="keyboard" size={16} />

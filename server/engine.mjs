@@ -22,6 +22,10 @@ words(
   'இருநூறு முந்நூறு முன்னூறு நானூறு ஐந்நூறு ஐநூறு அறுநூறு எழுநூறு எண்ணூறு',
   [200, 300, 300, 400, 500, 500, 600, 700, 800]
 )
+words(
+  'ஒரு ஓர் இரு ரெண்டு மூணு நாலு அஞ்சு பன்னிரண்டு பதினைந்து இருபத்து முப்பத்து ஐம்பத்து',
+  [1, 1, 2, 2, 3, 4, 5, 12, 15, 20, 30, 50]
+)
 const scales = new Map(
   Object.entries({
     hundred: 100,
@@ -31,9 +35,13 @@ const scales = new Map(
     lakh: 100000,
   })
 )
-function normalize(input) {
+export function normalize(input) {
   let text = input
     .normalize('NFC')
+    .replace(/[\u200b-\u200d\ufeff]/g, '')
+    .replace(/([\u0be6-\u0bef])/g, (c) => String(c.charCodeAt(0) - 0xbe6))
+    .replace(/\b(rs|inr)\.\s*/gi, '$1 ')
+    .replace(/ரூ\.(?=\s*\d)/g, 'ரூபாய் ')
     .toLowerCase()
     .replace(/[’']/g, '')
     .replace(/(?<=\d),(?=\d)/g, '')
@@ -66,16 +74,61 @@ function normalize(input) {
   return output.join(' ')
 }
 const money =
-  /(?:₹\s*|(?:rs|inr|rupees)\s+)(-?\d+(?:\.\d+)?)|(-?\d+(?:\.\d+)?)\s*(?:rupees?|rs\b|inr\b|ரூபாய்க்கு|ரூபாய்கள்|ரூபாய்|ரூபா|ரூ)/gi
+  /(?:₹\s*|(?:rs(?=\s|\d)|inr(?=\s|\d)|rupees\b|ரூபாய்)\s*)(-?\d+(?:\.\d+)?)|(-?\d+(?:\.\d+)?)\s*(?:rupees?|bucks\b|rs\b|inr\b|ரூபாய்க்கு|ரூபாய்கள்|ரூபாய்|ரூபா|ரூ)/gi
 const currencyFree =
   /(?:\bfor|\bamount to|\bamount is)\s+(-?\d+(?:\.\d+)?)\s*$/i
 const quantity =
   /(\d+(?:\.\d+)?)\s*(kilograms?|kilos?|kgs?|grams?|litres?|liters?|pieces?|packets?|bags?|bottles?|dozen|கிலோ|லிட்டர்|கிராம்|பாக்கெட்)(?![a-z])/i
-const sale = /\b(?:sold|sale|sales|vitten|vithen)\b|விற்றேன்|வித்தேன்|விற்பனை/i
+const sale =
+  /\b(?:sold|selling|sale|sales|vitten|vithen)\b|விற்றேன்|விற்று|வித்தேன்|விற்பனை/i
 const expense =
   /\b(?:bought|purchased|paid|spent|expense|vaanginen|vanginen)\b|வாங்கினேன்|வாங்க|செலவு/i
-const filler =
-  /\b(?:i|we|today|for|of|the|a|on|made|some|worth|an|sold|sale|sales|vitten|vithen|bought|purchased|paid|spent|expense|vaanginen|vanginen|innaiku|ku)\b|இன்னைக்கு|இன்று|இன்றைக்கு|விற்றேன்|வித்தேன்|விற்பனை|வாங்கினேன்|வாங்க|செலவு|செய்தேன்/gi
+const wrappers = [
+  /\b(?:could you|can you|please|this morning|this evening|just now|today|record|enter|add|log|i received|i got|from selling|from the sale of|(?:a |the |my )?customers? (?:bought|purchased|paid me)|from selling|to a customer|from me|i have|i|we)\b/gi,
+  /\b(?:sold|selling|sales?|purchased|bought|spent|paid|expense|made|worth|some|vitten|vithen|vaanginen|vanginen|innaiku|ku)\b/gi,
+  /இன்னைக்கு|இன்றைக்கு|இன்று|விற்பனை|விற்றேன்|விற்று|வித்தேன்|கிடைத்தது|கிடைச்சது|வாங்கினேன்|வாங்க|செலவு|செய்தேன்/g,
+]
+function itemText(s) {
+  let item = s
+    .replace(money, ' ')
+    .replace(/(?:^|\s)(?:-?க்கு|\/-)(?=\s|$)/g, ' ')
+    .replace(currencyFree, ' ')
+    .replace(quantity, ' ')
+  for (const pattern of wrappers) item = item.replace(pattern, ' ')
+  return item
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^(?:(?:for|of|on|the|a|an|from|some)\s+)+/, '')
+    .replace(/(?:\s+(?:for|of|on|from|the|a|an))+$/, '')
+    .replace(/^(for|of|on|the|a|an)$/, '')
+    .replace(/லுக்கு$/, 'ல்')
+    .trim()
+}
+export function queryOf(s) {
+  if (
+    !/what|how much|show|tell me|recent|summary|எவ்வளவு|சமீபத்திய|மொத்த|^total\b/.test(
+      s
+    )
+  )
+    return null
+  if (/recent|last|சமீபத்திய/.test(s))
+    return /sales?|விற்பனை/.test(s) ? 'recentSales' : 'recent'
+  if (/summary|சுருக்கம்/.test(s)) return 'summary'
+  if (/remaining|left|cash flow|balance|மீத[மி]|இருப்பு/.test(s)) return 'net'
+  if (/sales?|sell|sold|விற்பனை/.test(s)) return 'sales'
+  if (/expenses?|spend|spent|செலவு/.test(s)) return 'expenses'
+  return null
+}
+export function groundedQuantity(text, count, unit) {
+  if (!count || !unit) return null
+  const normalized = normalize(text).replace(money, ' ')
+  const words = normalized.split(/\s+/)
+  return words.some(
+    (word, i) => Number(word) === count && words[i + 1] === unit.toLowerCase()
+  )
+    ? { quantity: count, unit }
+    : null
+}
 export function amountIn(text, bare = false) {
   const grouped = String(text).match(/\d[\d,]*,\d[\d,]*/g) ?? []
   if (
@@ -112,20 +165,51 @@ export function amountIn(text, bare = false) {
 export function parse(input, pending = null) {
   const s = normalize(input)
   if (!s) return { kind: 'unknown' }
-  if (/^(?:cancel|no(?: cancel)?|stop|வேண்டாம்|ரத்து|இல்லை)$/.test(s))
+  const command = s
+    .replace(/^(?:please|okay|ok)\s+/, '')
+    .replace(/\s+please$/, '')
+  if (
+    /^(?:cancel(?: (?:it|this|the entry))?|no(?: cancel)?|stop|வேண்டாம்|ரத்து(?: செய்(?:யுங்கள்)?)?|இல்லை)$/.test(
+      command
+    )
+  )
     return { kind: 'cancel' }
   if (
-    /^(?:yes(?: confirm)?|confirm|yes please|ஆம்|ஆமாம்|சரி|பதிவு செய்)$/.test(s)
+    /^(?:yes(?: (?:confirm(?: it)?|save it|record it|thats right|thats correct))?|confirm(?: (?:it|this|the entry))?|save it|go ahead and save|ஆம்|ஆமாம்|சரி(?: பதிவு செய்)?|பதிவு செய்(?:யுங்கள்)?)$/.test(
+      command
+    )
   )
     return { kind: 'confirm' }
+  const query = queryOf(s)
+  if (query) return { kind: 'query', query }
   if (pending) {
+    if (
+      /^(?:(?:change|correct|update) (?:the )?(?:item|product)|பொருளை மாற்று)$/.test(
+        s
+      )
+    )
+      return { kind: 'draft', fields: { ...pending, description: '' } }
+    if (/^(?:(?:change|correct|update) (?:the )?amount|தொகையை மாற்று)$/.test(s))
+      return { kind: 'draft', fields: { ...pending, amountPaise: null } }
+    const tamilItem = s.match(/^(?:பொருளை|பெயரை) (.+?)(?: என்று| என)? மாற்று$/)
+    if (tamilItem)
+      return {
+        kind: 'draft',
+        fields: { ...pending, description: tamilItem[1] },
+      }
     const item = s.match(
-      /^(?:change (?:the )?(?:product|item|description) to|பொருள்) (.+)$/
+      /^(?:please )?(?:(?:change|correct|update|set|rename) (?:the )?(?:product|item|description)(?: name)? (?:to|as)|(?:the )?(?:item|product) (?:is|was)|பொருள்)\s+(.+)$/
     )
     if (item)
-      return { kind: 'draft', fields: { ...pending, description: item[1] } }
+      return {
+        kind: 'draft',
+        fields: {
+          ...pending,
+          description: item[1].replace(/\s+(?:என்று )?மாற்று$/, ''),
+        },
+      }
     const q = s
-      .match(/^(?:change (?:the )?quantity to|அளவு) (.+)$/)?.[1]
+      .match(/^(?:(?:change|set|update) (?:the )?quantity to|அளவு) (.+)$/)?.[1]
       ?.match(quantity)
     if (q)
       return {
@@ -138,54 +222,67 @@ export function parse(input, pending = null) {
         kind: 'draft',
         fields: { ...pending, type: type[1].toUpperCase() },
       }
-  }
-  if (
-    pending &&
-    (/(?:amount|தொகை|மாற்று)/.test(s) ||
-      (!pending.amountPaise &&
-        !/what|how much|show|recent|எவ்வளவு|மொத்த/.test(s)))
-  ) {
-    const amountPaise = amountIn(input, true)
-    if (amountPaise || (!sale.test(s) && !expense.test(s)))
-      return { kind: 'draft', fields: { ...pending, amountPaise } }
-  }
-  if (/recent transactions|last transactions|சமீபத்திய பதிவுகள்/.test(s))
-    return { kind: 'query', query: 'recent' }
-  if (/what|how much|show|total|எவ்வளவு|மொத்த/.test(s)) {
-    const query = /remaining|cash flow|balance|மீதி|இருப்பு/.test(s)
-      ? 'net'
-      : /sales?|விற்பனை/.test(s)
-      ? 'sales'
-      : /expenses?|செலவு/.test(s)
-      ? 'expenses'
-      : null
-    if (query) return { kind: 'query', query }
-  }
-  const type = sale.test(s) ? 'SALE' : expense.test(s) ? 'EXPENSE' : null
-  if (!type) {
-    if (pending && !pending.description && !/\d/.test(s))
+    const amount =
+      amountIn(input, true) ??
+      amountIn(
+        s
+          .replace(
+            /^(?:make (?:that|it)|actually(?: it was)?|(?:no )?i meant|தொகை)\s+/,
+            ''
+          )
+          .replace(/\s*(?:ஆக|க்கு)?\s*மாற்று$/, ''),
+        true
+      )
+    if (
+      amount !== null &&
+      ((!pending.amountPaise && !sale.test(s) && !expense.test(s)) ||
+        /change|correct|amount|make (?:it|that)|actually|i meant|தொகை|மாற்று/.test(
+          s
+        ) ||
+        (!sale.test(s) && !expense.test(s)))
+    )
+      return { kind: 'draft', fields: { ...pending, amountPaise: amount } }
+    if (/change|correct|மாற்று|தொகை/.test(s))
+      return {
+        kind: 'clarify',
+        message: /தொகை|மாற்று/.test(s)
+          ? 'என்ன மாற்ற வேண்டும்? புதிய தொகை அல்லது பொருளைச் சொல்லுங்கள்.'
+          : 'What should change? Say the new amount or “change the item to” followed by its name.',
+      }
+    if (
+      !pending.description &&
+      !sale.test(s) &&
+      !expense.test(s) &&
+      !/\d/.test(s)
+    )
       return {
         kind: 'draft',
-        fields: { ...pending, description: input.trim() },
+        fields: {
+          ...pending,
+          description: s.replace(/^(?:it was|it is|its|for) /, ''),
+        },
       }
-    return { kind: 'unknown' }
   }
-  if (sale.test(s) && expense.test(s)) return { kind: 'unknown' }
+  if (pending)
+    return {
+      kind: 'clarify',
+      message: /[\u0b80-\u0bff]/.test(input)
+        ? 'புதிய பதிவுக்கு முதலில் ரத்து செய்யுங்கள். அல்லது தற்போதைய தொகை அல்லது பொருளை மாற்றுங்கள்.'
+        : 'To start another entry, cancel this preview first. To edit it, say the new amount or change the item.',
+    }
+  const customerPurchase =
+    /\b(?:a |the |my )?customers? (?:bought|purchased|paid me)\b/.test(s)
+  const isSale = customerPurchase || sale.test(s),
+    isExpense = !customerPurchase && expense.test(s)
+  if (isSale === isExpense) return { kind: 'unknown' }
   const q = s.match(quantity)
-  let description = s
-    .replace(money, ' ')
-    .replace(currencyFree, ' ')
-    .replace(quantity, ' ')
-    .replace(filler, ' ')
-    .replace(/[-₹]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
+  let description = itemText(s)
   const count = !q && description.match(/^(\d+(?:\.\d+)?)\s+([^\d].*)$/)
   if (count) description = count[2]
   return {
     kind: 'draft',
     fields: {
-      type,
+      type: isSale ? 'SALE' : 'EXPENSE',
       description,
       quantity: q ? Number(q[1]) : count ? Number(count[1]) : null,
       unit: q?.[2] ?? null,

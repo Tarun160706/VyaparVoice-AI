@@ -1,66 +1,75 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { transition } from './machine'
+import { api, type Entry, type Language, type Intent } from './core'
 import {
-  api,
-  type Entry,
-  type Language,
-  type Intent,
-  type Recognition,
-} from './core'
+  audioCapture,
+  browserCapture,
+  initial,
+  type Capture,
+  type Callbacks,
+} from './capture'
+import { bestVoice, playback } from './playback'
 export function useVoice(language: Language, onSaved: () => void) {
   const [state, setState] = useReducer(transition, 'IDLE'),
-    [draft, setDraft] = useState<Entry | null>(null)
+    [draft, renderDraft] = useState<Entry | null>(null)
+  const currentDraft = useRef<Entry | null>(null)
+  function setDraft(next: Entry | null) {
+    currentDraft.current = next
+    renderDraft(next)
+  }
   const [message, setMessage] = useState(''),
     [transcript, setTranscript] = useState(''),
     [audioNote, setAudioNote] = useState('')
   const [speaking, setSpeaking] = useState(false)
-  const mic = useRef<Recognition | null>(null),
+  const mic = useRef<Capture | null>(null),
     busy = useRef(false),
     audio = useRef(false)
   const supported = Boolean(
     window.SpeechRecognition || window.webkitSpeechRecognition
   )
+  const [diagnostics, update] = useState(() => initial(language))
+  const [source, setSource] = useState<'browser' | 'groq'>('browser')
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
+  const [extraction, setExtraction] = useState('—')
+  const stopAudio = useRef<(() => void) | null>(null)
   const ta = language === 'ta-IN'
-  useEffect(
-    () => () => {
-      mic.current?.abort()
-      window.speechSynthesis?.cancel()
-    },
-    []
-  )
+  useEffect(() => {
+    const synth = window.speechSynthesis
+    function refresh() {
+      setVoices(synth?.getVoices() ?? [])
+    }
+    refresh()
+    synth?.addEventListener('voiceschanged', refresh)
+    return () => {
+      synth?.removeEventListener('voiceschanged', refresh)
+      mic.current?.cancel()
+      mic.current = null
+      stopAudio.current?.()
+    }
+  }, [])
   function say(text: string) {
     setMessage(text)
     setAudioNote('')
     const synth = window.speechSynthesis
-    if (!synth) {
-      setAudioNote('Speech playback unavailable. Read the response below.')
-      return
-    }
-    const voices = synth.getVoices(),
-      voice =
-        voices.find((v) => v.lang.toLowerCase() === language.toLowerCase()) ??
-        voices.find((v) => v.lang.startsWith(language.slice(0, 2)))
-    if (voices.length && !voice) {
+    const voice = synth && bestVoice(synth.getVoices(), language)
+    if (!voice) {
       setAudioNote(
-        'No matching speech voice installed. Read the response below.'
+        'No ' +
+          language +
+          ' playback voice available. Read the response and reply.'
       )
       return
     }
     const utterance = new SpeechSynthesisUtterance(text)
     utterance.lang = language
-    if (voice) utterance.voice = voice
+    utterance.voice = voice
     audio.current = true
     setSpeaking(true)
-    const finish = () => {
+    stopAudio.current = playback(synth, utterance, (note) => {
       audio.current = false
       setSpeaking(false)
-    }
-    utterance.onend = finish
-    utterance.onerror = () => {
-      finish()
-      setAudioNote('Voice playback interrupted. Read the response below.')
-    }
-    synth.speak(utterance)
+      setAudioNote(note)
+    })
   }
   async function processText(text: string) {
     if (busy.current || mic.current || audio.current) return
@@ -69,6 +78,7 @@ export function useVoice(language: Language, onSaved: () => void) {
       setMessage('No words received. Try again.')
       return
     }
+    const draft = currentDraft.current
     busy.current = true
     setTranscript(text)
     setState('PROCESSING')
@@ -78,6 +88,19 @@ export function useVoice(language: Language, onSaved: () => void) {
         language,
         draftId: draft?.id,
       })
+      setExtraction(
+        (r.engine ?? 'deterministic') +
+          ' · ' +
+          r.kind +
+          (r.confidence !== undefined
+            ? ' · ' + Math.round(100 * r.confidence) + '% confidence'
+            : '')
+      )
+      if (r.kind === 'clarify') {
+        setState('CLARIFICATION')
+        say(r.message!)
+        return
+      }
       if (r.kind === 'draft' && r.draft) {
         setDraft(r.draft)
         setState(r.complete ? 'AWAITING_CONFIRMATION' : 'CLARIFICATION')
@@ -96,8 +119,8 @@ export function useVoice(language: Language, onSaved: () => void) {
         await api('transactions', { draftId: draft.id, confirmed: true })
         setDraft(null)
         setState('SUCCESS')
-        say(ta ? 'பதிவு செய்யப்பட்டது.' : 'Transaction recorded successfully.')
         onSaved()
+        say(ta ? 'பதிவு செய்யப்பட்டது.' : 'Transaction recorded successfully.')
       } else if (r.kind === 'cancel') {
         setDraft(null)
         setState('IDLE')
@@ -131,77 +154,117 @@ export function useVoice(language: Language, onSaved: () => void) {
       busy.current = false
     }
   }
+  function interrupt() {
+    const session = mic.current
+    mic.current = null
+    session?.cancel()
+    stopAudio.current?.()
+    if (session) {
+      setState(
+        !draft
+          ? 'IDLE'
+          : draft.amountPaise && draft.description
+          ? 'AWAITING_CONFIRMATION'
+          : 'CLARIFICATION'
+      )
+      setTranscript('')
+      setMessage(
+        draft
+          ? 'Preview retained. Tap to speak your reply.'
+          : 'Tap to start a new recording.'
+      )
+    }
+  }
   function listen() {
     if (mic.current) {
-      mic.current.abort()
+      mic.current.stop()
       return
     }
-    if (busy.current || audio.current || window.speechSynthesis?.speaking)
-      return
+    if (busy.current || audio.current) return
+    if (window.speechSynthesis?.speaking) window.speechSynthesis.cancel()
     const Constructor =
       window.SpeechRecognition || window.webkitSpeechRecognition
-    if (!Constructor) {
+    if (source === 'browser' && !Constructor) {
       setState('ERROR')
       setMessage(
-        'Speech recognition is unavailable here. Try Chrome or use text input below.'
+        'Browser recognition unavailable. Select Groq audio if configured or use text input.'
       )
       return
     }
-    const r = new Constructor()
-    mic.current = r
-    r.lang = language
-    r.continuous = false
-    r.interimResults = true
-    let final = '',
-      failed = false
-    setState('LISTENING')
-    setTranscript('')
-    setMessage(ta ? 'பேசுங்கள்…' : 'Listening… speak now.')
-    r.onresult = (e) => {
-      const parts = Array.from(e.results)
-      setTranscript(parts.map((p) => p[0].transcript).join(' '))
-      final = parts
-        .filter((p) => p.isFinal)
-        .map((p) => p[0].transcript)
-        .join(' ')
-    }
-    r.onerror = (e) => {
-      failed = true
-      const errors: Record<string, string> = {
-        'not-allowed':
-          'Microphone permission denied. Allow microphone access in site settings.',
-        'service-not-allowed':
-          'Speech recognition service blocked by this browser.',
-        network:
-          'Speech service could not connect. Check internet access and try again.',
-        'audio-capture': 'No microphone available. Check your input device.',
-        'no-speech': 'No speech detected. Tap and try again.',
-        aborted: 'Listening stopped. No entry saved.',
-      }
-      setState(e.error === 'aborted' ? 'IDLE' : 'ERROR')
-      setMessage(
-        errors[e.error] ||
-          'Speech recognition failed. Try again or use text input.'
-      )
-    }
-    r.onend = () => {
-      mic.current = null
-      if (!failed) void processText(final)
+    let session: Capture
+    const cb: Callbacks = {
+      update(d) {
+        if (mic.current === session) {
+          update(d)
+          setTranscript([d.final, d.interim].filter(Boolean).join(' '))
+        }
+      },
+      complete(text) {
+        if (mic.current !== session) return
+        mic.current = null
+        void processText(text)
+      },
+      fail(code) {
+        if (mic.current !== session) return
+        mic.current = null
+        setState('ERROR')
+        const reasons: Record<string, string> = {
+          'not-allowed': 'Allow the microphone in site settings.',
+          NotAllowedError: 'Allow the microphone in site settings.',
+          'service-not-allowed':
+            'This browser blocked its recognition service.',
+          'language-not-supported':
+            'The browser provider rejected ' +
+            language +
+            '. Try another supporting browser or select Groq audio if configured.',
+          'audio-capture': 'Check the microphone input device.',
+          network:
+            'Check the recognition service connection or select Groq audio if configured.',
+          'no-speech': 'No speech detected. Tap and try again.',
+          'no-match':
+            'The provider could not match the speech. Try a shorter sentence.',
+          'incomplete-transcript':
+            'The provider ended with unfinished words. Repeat the whole entry.',
+          'no-final-transcript':
+            'The provider returned no final transcript. Try again or use another input.',
+          'start-timeout':
+            'The microphone did not start. Check permission and retry.',
+        }
+        setMessage(
+          'Microphone · ' +
+            code +
+            '. ' +
+            (reasons[code] ?? 'Retry or use text input.')
+        )
+      },
     }
     try {
-      r.start()
-    } catch {
+      session =
+        source === 'groq'
+          ? audioCapture(language, cb)
+          : browserCapture(new Constructor!(), language, cb)
+      mic.current = session
+      setState('LISTENING')
+      setTranscript('')
+      setMessage(
+        source === 'groq'
+          ? 'Record your entry. Tap again to transcribe.'
+          : ta
+          ? 'பேசுங்கள்…'
+          : 'Speak when the microphone starts.'
+      )
+      session.start()
+    } catch (e) {
       mic.current = null
       setState('ERROR')
       setMessage(
-        'Could not start the microphone. Check permissions and try again.'
+        'Microphone initialization failed: ' +
+          (e instanceof Error ? e.name : 'unknown')
       )
     }
   }
   function stopPlayback() {
-    window.speechSynthesis?.cancel()
-    audio.current = false
-    setSpeaking(false)
+    stopAudio.current?.()
   }
   return {
     state,
@@ -211,6 +274,12 @@ export function useVoice(language: Language, onSaved: () => void) {
     audioNote,
     speaking,
     supported,
+    interrupt,
+    diagnostics,
+    source,
+    setSource,
+    voices,
+    extraction,
     listen,
     processText,
     stopPlayback,
